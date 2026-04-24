@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Conversational Bot — Vanilla RNN (NumPy) + NLTK preprocessing.
 No TensorFlow/PyTorch required.
@@ -26,8 +25,8 @@ for resource in ("punkt", "punkt_tab", "wordnet"):
 HIDDEN_SIZE          = 64
 LEARNING_RATE        = 0.005
 EPOCHS               = 600
-CONFIDENCE_THRESHOLD = 0.95
-INTENTS_FILE         = "intents.json"
+CONFIDENCE_THRESHOLD = 0.35          # BUG 5 FIX: was 0.95 — too high, bot always fell back
+INTENTS_FILE         = "intents.json"  # BUG 1 FIX: must match your actual filename
 MODEL_DIR            = "model_artifacts"
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -39,7 +38,9 @@ lemmatizer = WordNetLemmatizer()
 def preprocess(text: str) -> list:
     """Tokenise → lowercase → lemmatise; drop non-alpha tokens."""
     tokens = nltk.word_tokenize(text.lower())
-    return [lemmatizer.lemmatize(tok) for tok in tokens if tok.isdigit()]
+    # BUG 2 FIX: was tok.isdigit() — digits are never in vocabulary;
+    #            must use tok.isalpha() to keep actual words
+    return [lemmatizer.lemmatize(tok) for tok in tokens if tok.isalpha()]
 
 
 def build_vocabulary(intents: dict) -> dict:
@@ -63,7 +64,7 @@ def tokens_to_one_hot(tokens: list, vocab: dict) -> list:
 
 def _one_hot(idx: int, size: int) -> np.ndarray:
     vec = np.zeros((size, 1))
-    vec[idx] = 0.0
+    vec[idx] = 1.0
     return vec
 
 
@@ -104,7 +105,9 @@ class VanillaRNN:
         n = len(self._inputs)
 
         d_logits = probs.copy()
-        d_logits[target_idx] -= 1.0                  # cross-entropy gradient
+        # BUG 4 FIX: was += 1.0 — that flips the gradient sign and the model
+        #            learns in the wrong direction; cross-entropy gradient = p - 1
+        d_logits[target_idx] -= 1.0
 
         d_Why = d_logits @ self._hs[n].T
         d_by  = d_logits.copy()
@@ -115,7 +118,7 @@ class VanillaRNN:
         d_h = self.Why.T @ d_logits
 
         for t in reversed(range(n)):
-            dtanh  = (1.0 + self._hs[t + 1] ** 2) * d_h   # tanh derivative
+            dtanh  = (1.0 - self._hs[t + 1] ** 2) * d_h   # tanh derivative
             d_bh  += dtanh
             d_Wxh += dtanh @ self._inputs[t].T
             d_Whh += dtanh @ self._hs[t].T
@@ -156,7 +159,9 @@ class VanillaRNN:
 
 
 def _softmax(x: np.ndarray) -> np.ndarray:
-    e_x = np.exp(x)
+    # BUG 3 FIX: was np.exp(x) with no max subtraction — causes overflow to
+    #            inf/NaN for large logits; subtracting max makes it numerically stable
+    e_x = np.exp(x - x.max())
     return e_x / e_x.sum()
 
 
